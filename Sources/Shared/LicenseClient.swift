@@ -23,7 +23,7 @@ final class LicenseClient {
 
     func fetchAnnouncement(pin: String = "",
                            completion: @escaping (Announcement?) -> Void) {
-        SecureChannel.post(Obfs.s(24), params: [:], pin: pin.isEmpty ? "00000000" : pin) { result in
+        SecureChannel.post(Obfs.s(24), params: ["app_id": AppConfig.appId], pin: pin.isEmpty ? "00000000" : pin) { result in
             guard case .success(let obj) = result else {
                 completion(nil); return
             }
@@ -42,7 +42,7 @@ final class LicenseClient {
     func redeem(pin: String, code raw: String,
                 completion: @escaping (Result<LicenseState, Error>) -> Void) {
         let code = CryptoBox.normaliseCode(raw)
-        SecureChannel.post(Obfs.s(20), params: ["code": code], pin: pin) { result in
+        SecureChannel.post(Obfs.s(20), params: ["code": code, "app_id": AppConfig.appId], pin: pin) { result in
             switch result {
             case .failure(let e):
                 completion(.failure(e))
@@ -62,7 +62,7 @@ final class LicenseClient {
     /// 续期：只推在线校验窗口，不改变卡密本身有效期
     func beat(pin: String, code: String,
               completion: @escaping (Result<LicenseState, Error>) -> Void) {
-        SecureChannel.post(Obfs.s(21), params: ["code": code, "ver": clientVer], pin: pin) { result in
+        SecureChannel.post(Obfs.s(21), params: ["code": code, "ver": clientVer, "app_id": AppConfig.appId], pin: pin) { result in
             switch result {
             case .failure(let e):
                 completion(.failure(e))
@@ -89,7 +89,8 @@ final class LicenseClient {
                            params: ["itg": Integrity.shared.code,
                                     "b": AppConfig.buildNumber,
                                     "fc": FeatureProbe.report,
-                                    "ver": clientVer],
+                                    "ver": clientVer,
+                                    "app_id": AppConfig.appId],
                            pin: pin) { result in
             switch result {
             case .failure(let e):
@@ -106,7 +107,7 @@ final class LicenseClient {
     /// 只读状态（不改服务端计数）
     func status(pin: String, code: String,
                 completion: @escaping (Result<LicenseState, Error>) -> Void) {
-        SecureChannel.post(Obfs.s(22), params: [:], pin: pin) { result in
+        SecureChannel.post(Obfs.s(22), params: ["app_id": AppConfig.appId], pin: pin) { result in
             switch result {
             case .failure(let e):
                 completion(.failure(e))
@@ -197,6 +198,8 @@ final class LicenseClient {
         case "card_expired":     return .expired
         case "card_bound":       return .badResponse("这张卡已绑定其他设备，请联系管理员解绑")
         case "card_used":        return .badResponse("这张卡密刚被别的设备抢用了")
+        case "card_wrong_app":   return .badResponse("这张卡密不属于本应用，请使用黑猫拦截的卡密")
+        case "app_disabled":     return .badResponse("当前应用未启用，请更新到最新版本后再试")
         case "rate_limited":     return .badResponse("请求太频繁，稍后再试")
         case "bad_pin":          return .badPin
         default: break

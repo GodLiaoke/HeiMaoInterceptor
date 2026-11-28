@@ -7,9 +7,14 @@ import Foundation
 enum AppConfig {
 
     static let appName        = "黑猫拦截 Pro"
-    static let appVersion     = "1.3.0"
-    static let buildNumber    = 128          // 1.3.0 build128
+    static let appVersion     = "1.3.1"
+    static let buildNumber    = 129          // 1.3.1 build129（多应用验证）
     static let apiBase        = Obfs.join(0, 1)
+
+    /// 多应用验证：本包在服务端 apps 表里注册的 app_id。
+    /// 卡密按应用隔离——黑猫的卡只能激活黑猫，别的应用的卡会返回 card_wrong_app。
+    /// 1.3.0 及更早的客户端不带这个字段，服务端按 heimao 处理，老用户不受影响。
+    static let appId          = "heimao"
 
     static let appBundleID    = "com.heimao.interceptor"
     static let tunnelBundleID = "com.heimao.interceptor.tunnel"

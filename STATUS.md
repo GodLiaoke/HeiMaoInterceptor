@@ -1,5 +1,82 @@
 # STATUS — 黑猫拦截 Pro · iOS
 
+## 1.3.1 多应用验证（2026-11-28）
+
+**背景**：验证服务改成一套服务端带多个 App（`apps` 表：`heimao` 黑猫拦截 / `xingyun-ios` EDG 暗区），
+卡密按 `cards.category` 分应用。要求客户端兼容，同时不能破坏 1.3.0 及更早版本的兑换与授权。
+
+### 客户端
+
+| 项 | 处置 |
+|---|---|
+| 应用标识 | `AppConfig.appId = "heimao"`，兑换 / 续期 / 强校验 / 只读状态 / 公告五条请求都带 `app_id` |
+| 错误码 | 新增 `card_wrong_app`（卡密属于别的应用）、`app_disabled`（应用未启用）到 `LicenseError` 映射与 `LicenseVerdict` |
+| 判定 | 两种新状态都归为「硬失败」：立刻不可用、不享受离线宽限，界面文案分别是「卡密不属于本应用」「应用未启用」 |
+| 版本 | 1.3.1 / 129（`AppConfig` + `project.yml` 双端一致） |
+| 加密通道 | **未改动**：`SecureChannel`（v3/v4、HKDF、AAD、签名）、`Obfs` 常量表、`CryptoBox` 一行没碰；`app_id` 只是普通业务参数，参与既有的 canonical 签名，服务端验签逻辑不需要改 |
+| 拦截逻辑 | **未改动**：隧道、DNS、连接级拦断、规则包全部保持原样 |
+
+### 服务端
+
+| 项 | 处置 |
+|---|---|
+| 新增 | `app/Services/AppService.php`：应用注册表 + `checkCard()` 归属校验（`*` 仅服务端内部用于后台代兑换） |
+| 兑换 | `SessionService::bind()` 查到卡密后立刻校验归属，不匹配 `card_wrong_app` |
+| 强校验 | `AuthGate::evaluate()/check()` 增加 app 维度，`card_wrong_app` / `app_disabled` 计入硬失败并封窗口 |
+| 续期 | 快路径 + 慢路径都校验；按设备指纹认领卡密（`adoptByDev`）只认本应用分类的卡 |
+| 兼容 | 老客户端不带 `app_id` → `AppService` 归一到 `heimao`，与升级前行为一致；`apps` 表缺失时自动回落单应用模式 |
+| 接口 | `api.php` 统一从请求参数取 `app_id`，传给上述链路；后台管理员代兑换显式传 `*`（不限应用） |
+
+### 顺带修复：迁移 MySQL 后的 SQL 兼容问题（线上阻塞级）
+
+服务器数据库已从 SQLite 切到 MySQL，但代码里还留着 SQLite 写法，导致
+**兑换接口整条链路 1064 报错**（任何设备兑换都失败）：
+
+| 问题 | 位置 | 修复 |
+|---|---|---|
+| `BEGIN IMMEDIATE` MySQL 不支持 | SessionService::bind、TimerService::resume | 新增 `Database::beginWrite()`：SQLite 走 BEGIN IMMEDIATE，MySQL 走标准事务 |
+| `LIMIT ?` 参数被当字符串加引号 | AdminService（审计/事件）、NoticeService::history、PinService::offlineList、CardService::listPage、SessionService::online | 全部改成整数拼接（`max(1,(int)$x)`），绑定额外参数删除 |
+
+### 验证（真实线上库，临时数据用完即删）
+
+| 用例 | 结果 |
+|---|---|
+| 黑猫 app + 黑猫卡 兑换 | ok |
+| 黑猫 app + edg 卡 兑换 | card_wrong_app |
+| edg app + edg 卡 兑换 | ok |
+| 老客户端（无 app_id）+ 黑猫卡 | ok |
+| 未知 app 兑换 | app_disabled |
+| 强校验：黑猫应用看 edg 卡设备 | card_wrong_app |
+| 强校验：黑猫应用看黑猫卡设备 | ok |
+| 续期时用错应用 | card_wrong_app |
+| 后台代兑换（不限应用） | ok |
+
+后台回归：审计分页 / 事件分页 / 公告历史 / 离线设备 / 在线设备 / 卡密分页 / 分类统计 / 应用注册表 全部通过。
+
+### 上线与备份
+
+- 服务端已上线；改动前原文件备份在 `/root/bak-1.3.1-multiapp-20261128_231425/`（10 个文件，含 `storage/config.php`）
+- 首页 200、后台 200，错误日志在修复后无新增
+- **客户端 ipa 未在本机构建**：这里没有 macOS/Xcode 环境，需要跑一次仓库流水线出包（`MARKETING_VERSION=1.3.1`、`CURRENT_PROJECT_VERSION=129`）
+
+
+## 服务端：卡密暂停计时（2026-11-26）
+
+**背景**：维护模式已开启，公告写着「卡密已冻结时间」，但服务端当时没有这个能力——60 张已兑换卡密仍按真实时间倒计时。
+
+| 项 | 内容 |
+|---|---|
+| 新增 | `app/Services/TimerService.php`：业务时钟（暂停中冻结在暂停时刻）+ 暂停 / 恢复 / 顺延 |
+| 暂停语义 | 所有已兑换卡密（status=1）剩余时长冻结；客户端照常授权、不掉线；永久卡不参与顺延 |
+| 恢复语义 | 把实际暂停秒数整体加到每张卡 `expire_at`，并重算 `pins.authorized_until`；实测 59 张有期限卡精确顺延、1 张永久卡不动 |
+| 改造点 | SessionService（兑换起算 / 到期判定 / 授权窗口 / 续期快路径 / 回包剩余时长）、AuthGate、CardService（详情·解封·延期·清理过期）、PinService（到期文本）、api.php（接口 + 心跳）、bot.php（依赖） |
+| 后台入口 | 维护与熔断 → 卡密计时：暂停 / 恢复、已冻结时长、累计已补、影响卡数 |
+| 接口 | `GET admin/timer`、`POST admin/timer/pause`、`POST admin/timer/resume` |
+| 数据 | settings 表 `card_timer_paused / _paused_at / _paused_total / _paused_reason / _resumed_at`（不改表结构） |
+| 备份 | 服务器 `/root/bak-20261126-timerpause/`（5 个源文件 + 数据库快照） |
+| 回滚 | 覆盖备份文件即可；未暂停状态下回滚不影响卡密数据（暂停中的卡需先在后台恢复再回滚） |
+| 状态 | 功能已上线，**当前未暂停**（等站长决定开启时点） |
+
 ## 当前版本
 
 **v1.3.0 build 128**（2026-11-25 · 移除官方频道引流）
@@ -19,14 +96,27 @@
 ### 构建与校验
 
 - 流水线：commit `20ed5fa` → run `45558688805`（macos 四机型并行，success）
-- 符号/字符串实测：`HeiMaoClub`、`官方频道`、`t.me`、`全网最强`、`加入官方` 全部 0 命中
+- 符号/字符串实测：`HeiMaoClub`、`官方频道`、`t.me`、`加入官方` 全部 0 命中；`全网最强` 剩 1 处，是主界面底部品牌行「黑猫拦截 · 全网最强 · 不采集任何流量内容」，不含任何频道信息，按要求保留
 - iOS 14 安全项复核：`SwitchToggleStyle` / `toggleStyle` / `ScrollViewReader` / `ScrollViewProxy` / `ScM` 仍为 0（1.2.8 的崩点没有回来；`Toggle` 只命中 `onToggle` 这个普通属性名，不是 SwiftUI `Toggle`）
 - 双端 1.3.0 / 128，`MinimumOSVersion = 14.0`
 - 代码段指纹 `37f6548f62f6bc80…`（签名包与未签名包一致）
 
-### 线上状态
+### 上线记录（2026-11-25 14:26 北京时间）
 
-- **客户端包已构建、已核对，但还没上线**（本轮没有拿到服务器密码，`/dl/`、版本表、下载页仍停在 1.2.8 / 127）
+- 传输：两包 `tar | xz` 后 base64 分块（83 块 × 30KB）经命令通道推送，落地 `sha256 bbacf31d…90830` 与本地一致
+- 包：
+
+| 文件 | 大小 | SHA-256 |
+|---|---|---|
+| HeiMao_Pro_v1.3.0_build128_signed.ipa | 1,390,835 B | c9401e5725a1736bebbccdc2c9bf5f5bc27373b37ecedc71e2d3271d2b7b8d96 |
+| HeiMao_Pro_v1.3.0_build128_unsigned.ipa | 1,368,000 B | dcc746ec965df04a52fb83a85ebc9a5ba401b7ec6307e77b221e099aa0e01ff5 |
+
+- 代码段指纹 `37f6548f62f6bc808ec586dcdcf218fe672d524e3539ef8832a3a4bd1c4ce46e`（签名 / 未签名一致）
+- 线上版本表 id=15 → 1.3.0 / 128（force_update=1，min_version=1.2.8）；`VersionService::check` 实测：1.2.6 / 1.2.7 / 1.2.8 均 update=true force=true latest=1.3.0/128，1.3.0 update=false
+- 下载页 `https://ios.ouovo.cc` 显示 v1.3.0（128），页内列出新包 SHA-256 与指纹 `37f6 548f 62f6 bc80`；两包实测 200，Content-Length 与源文件一致
+- `/dl/manifest.json` 已更新；1.2.7 移入 `archive_old/`，`/dl/` 只留 1.2.8 与 1.3.0
+- 公告（`announcements` id=1，其余置 0）：标题「黑猫拦截 Pro 1.3.0 已发布」，正文「修复已知问题 / 优化用户体验」；`NoticeService::current()` 实测返回该条
+- 备份：`/root/bak-1.3.0-20261125-142426/`（`app.db.bak`、`manifest.json`、`index.php`）
 
 ---
 

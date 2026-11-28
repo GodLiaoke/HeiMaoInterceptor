@@ -13,12 +13,15 @@ enum LicenseVerdict: String, Codable {
     case cardExpired        = "card_expired"       // 卡密到期
     case windowExpired      = "window_expired"     // 在线校验窗口过期（断网太久）
     case kicked             = "kicked"             // 后台强制下线
+    case cardWrongApp       = "card_wrong_app"     // 卡密属于别的应用（多应用隔离）
+    case appDisabled        = "app_disabled"       // 当前应用未启用
     case unknown            = "unknown"            // 还没校验过（老数据）
 
     /// 这几种属于「彻底不能用了」，不享受任何离线宽限
     var isHardFailure: Bool {
         switch self {
-        case .cardRevoked, .cardExpired, .cardNotFound, .noCard, .kicked: return true
+        case .cardRevoked, .cardExpired, .cardNotFound, .noCard, .kicked,
+             .cardWrongApp, .appDisabled: return true
         default: return false
         }
     }
@@ -124,7 +127,8 @@ struct LicenseState: Codable {
             }
             return now.timeIntervalSince(lastCheck) < AppConfig.offlineGrace
 
-        case .cardRevoked, .cardExpired, .cardNotFound, .noCard, .kicked:
+        case .cardRevoked, .cardExpired, .cardNotFound, .noCard, .kicked,
+             .cardWrongApp, .appDisabled:
             return false
 
         case .windowExpired, .unknown:
@@ -160,6 +164,8 @@ struct LicenseState: Codable {
             if let exp = expireAt, exp <= now { return "卡密已过期" }
             if let s = sessionUntil, now >= s { return "离线校验中" }
             return "已授权"
+        case .cardWrongApp:  return "卡密不属于本应用"
+        case .appDisabled:   return "应用未启用"
         case .windowExpired: return "待重新校验"
         case .unknown:       return isUsable(now: now) ? "已授权" : "待校验"
         }
@@ -183,6 +189,10 @@ struct LicenseState: Codable {
         case .cardExpired:   return "卡密已到期，防护已停止。续费后点「刷新状态」即可恢复"
         case .cardNotFound:  return "这张卡密已不存在，请重新激活"
         case .noCard:        return "当前设备没有绑定卡密"
+        case .cardWrongApp:
+            return "这张卡密不属于黑猫拦截，请使用黑猫拦截对应的卡密激活"
+        case .appDisabled:
+            return "当前应用未启用，请更新到最新版本后再试"
         case .windowExpired: return "太久没有校验，请连接网络后点「刷新状态」"
         case .unknown:       return "授权状态待确认，请连接网络后点「刷新状态」"
         case .ok:            return "授权已失效"
