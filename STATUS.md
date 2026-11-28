@@ -69,7 +69,18 @@
 
 - 服务端已上线；改动前原文件备份在 `/root/bak-1.3.1-multiapp-20261128_231425/`（10 个文件，含 `storage/config.php`）
 - 首页 200、后台 200，错误日志在修复后无新增
-- **客户端 ipa 未在本机构建**：这里没有 macOS/Xcode 环境，需要跑一次仓库流水线出包（`MARKETING_VERSION=1.3.1`、`CURRENT_PROJECT_VERSION=129`）
+- **客户端 ipa 由仓库流水线构建**（2026-11-28 23:23 北京时间）
+
+| 项 | 内容 |
+|---|---|
+| 提交 | `3eb9d74`（1.3.1 代码）+ `a36017c`（记录） |
+| 流水线 | run `46159590174`，4 个 macOS 机型并行，全部 success |
+| 包 | `HeiMao_Pro_v1.3.1_build129_signed.ipa`（1,389,870 B，sha256 `8460318d1032d31d…644963`）<br>`HeiMao_Pro_v1.3.1_build129_unsigned.ipa`（1,367,037 B，sha256 `50302ad317c513f4…61b39`） |
+| 代码段指纹 | `bf36a21a8d2d9311…dfaa25`（签名包与未签名包一致） |
+| 核验 | 双端 1.3.1 / 129、MinimumOSVersion 14.0、三端 755；签名版三二进制均有 `LC_CODE_SIGNATURE`，未签版均无（符合设计）；`OBF_OK` / `SYMBOL_OK` |
+| iOS 14 安全项 | `SwitchToggleStyle` / `toggleStyle` / `ScrollViewReader` / `ScrollViewProxy` / `ScM` 均 0 命中 |
+| 包内核对 | `card_wrong_app`、`app_disabled` 各 1 处；`HeiMaoClub` / `t.me` 均 0；`app_id` 键名按既有构建期字符串加密处理（与 1.3.0 同机制），源码 `LicenseClient` 五条请求均已带 `AppConfig.appId` |
+| 未做 | 未上传到服务器下载页、未改版本表（等站长确认强制更新口径） |
 
 
 ## 服务端：卡密暂停计时（2026-11-26）
