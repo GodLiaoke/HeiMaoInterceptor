@@ -35,6 +35,10 @@ enum SecureChannel {
         cfg.timeoutIntervalForRequest = 12
         cfg.timeoutIntervalForResource = 25
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        /* Cookie 全部自己管（见 guard 一节）：CDN 的人机校验靠 cookie 放行，
+           系统自带的 cookie 存储在 ephemeral 会话里不可控，这里统一手工带上。 */
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieStorage = nil
         cfg.httpAdditionalHeaders = [
             "Accept": "application/octet-stream",
             "User-Agent": "HeiMaoInterceptor/\(AppConfig.appVersion) (iOS)",
@@ -180,11 +184,93 @@ enum SecureChannel {
         return changed
     }
 
+    // MARK: - 域名前置加速层的人机校验（guard cookie）
+
+    /// 域名前面那层加速/防护会给「不像浏览器」的请求回一段
+    /// `<script src="/_guard/auto.js"></script>`，浏览器执行脚本后会写一个
+    /// guardret cookie 再重新加载。App 不跑 JS，这里按同一套算法本地算出
+    /// guardret 带着走，请求就能正常回源，不需要用户重装或改 CDN 配置。
+    private static var guardCookie: String?
+    private static let guardCookieLock = NSLock()
+
+    private static func currentGuardCookie() -> String? {
+        guardCookieLock.lock(); defer { guardCookieLock.unlock() }
+        return guardCookie
+    }
+
+    /// 响应体是不是那段人机校验页
+    private static func isGuardChallenge(_ data: Data) -> Bool {
+        guard data.count < 4096 else { return false }
+        guard let text = String(data: data, encoding: .utf8),
+              text.contains("_guard/auto.js") else { return false }
+        return true
+    }
+
+    /// 从 Set-Cookie 里取 guard，算出 guardret 记下来
+    @discardableResult
+    private static func absorbGuard(from response: URLResponse?) -> Bool {
+        guard let http = response as? HTTPURLResponse else { return false }
+        var lines: [String] = []
+        for (k, v) in http.allHeaderFields {
+            guard String(describing: k).lowercased() == "set-cookie" else { continue }
+            if let arr = v as? [String] { lines.append(contentsOf: arr) }
+            else { lines.append(String(describing: v)) }
+        }
+        guard !lines.isEmpty else { return false }
+        let joined = lines.joined(separator: "\n")
+        guard let g = firstMatch(in: joined, pattern: "(?:^|[;,\\s])guard=([A-Za-z0-9]+)"),
+              let ret = guardRet(for: g) else { return false }
+        guardCookieLock.lock()
+        guardCookie = "guard=\(g); guardret=\(ret)"
+        guardCookieLock.unlock()
+        return true
+    }
+
+    /// guard = 8 位 key + 3 位填充 + 数字
+    /// guardret = base64(rc4(String(n*2+16), key))
+    private static func guardRet(for guardValue: String) -> String? {
+        let chars = Array(guardValue)
+        guard chars.count >= 13 else { return nil }
+        let key = String(chars[0..<8])
+        guard let n = Int(String(chars[12...])) else { return nil }
+        let arg = String(n * 2 + 16)
+        guard let out = rc4(Data(arg.utf8), key: Data(key.utf8)) else { return nil }
+        return out.base64EncodedString()
+    }
+
+    private static func firstMatch(in text: String, pattern: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let ns = text as NSString
+        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              m.numberOfRanges > 1 else { return nil }
+        return ns.substring(with: m.range(at: 1))
+    }
+
+    private static func rc4(_ input: Data, key: Data) -> Data? {
+        guard !key.isEmpty, !input.isEmpty else { return nil }
+        var s = (0...255).map { UInt8(truncatingIfNeeded: $0) }
+        var j = 0
+        for i in 0..<256 {
+            j = (j + Int(s[i]) + Int(key[i % key.count])) % 256
+            s.swapAt(i, j)
+        }
+        var i = 0; j = 0
+        var out = Data(count: input.count)
+        for k in 0..<input.count {
+            i = (i + 1) % 256
+            j = (j + Int(s[i])) % 256
+            s.swapAt(i, j)
+            out[k] = input[input.startIndex + k] ^ s[(Int(s[i]) + Int(s[j])) % 256]
+        }
+        return out
+    }
+
     private static func attemptV4(route: String,
                                   url: URL,
                                   params: [String: Any],
                                   pin: String,
                                   allowRetry: Bool,
+                                  guardRetried: Bool = false,
                                   completion: @escaping (Result<[String: Any], Error>) -> Void) {
 
         var body = params
@@ -227,13 +313,26 @@ enum SecureChannel {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        if let cookie = currentGuardCookie() {
+            req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
         req.httpBody = blob
 
-        session.dataTask(with: req) { data, _, err in
+        session.dataTask(with: req) { data, resp, err in
             if err != nil {
                 completion(.failure(Failure.network)); return
             }
-            guard let data = data, data.count >= 29 else {
+            guard let data = data else {
+                completion(.failure(Failure.v4Unavailable)); return
+            }
+            /* 前置加速层的人机校验：本地算好 guardret，原样重发一次。
+               通道本身不动（iv / 密钥 / 签名 / AAD 全部重新按原逻辑生成）。 */
+            if !guardRetried, isGuardChallenge(data), absorbGuard(from: resp) {
+                attemptV4(route: route, url: url, params: params, pin: pin,
+                          allowRetry: allowRetry, guardRetried: true, completion: completion)
+                return
+            }
+            guard data.count >= 29 else {
                 completion(.failure(Failure.v4Unavailable)); return
             }
             /* 响应密钥的盐必须是「请求 iv」——服务端 sealResponse() 就是用请求 iv 派生响应密钥的。

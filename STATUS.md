@@ -1309,3 +1309,31 @@ ACE 拦截 2.0 的做法：`addDnsServer` 把系统 DNS 指到隧道内 `10.111.
 - manifest 带 `sets_detail`（每套名称/版本/条数）和 `pack_note`，老客户端忽略新字段不受影响
 - 升级上来的老站：manifest 会自动把正在下发的包登记成「默认规则」，客户端不会再显示 0 套
 - 后台：当前下发显示套名清单，新增「全部下发 / 全部停用」和排序按钮
+
+## 2026-11-28 深夜 · 1.3.1 热修：通道校验未通过（CDN 人机校验）
+
+现象：1.3.1 装上去后所有接口报「通道校验未通过，请检查网络后重试；仍不行请更新到最新版本」，对应 SecureChannel.attemptV4 的 v4Unavailable。
+
+定位过程与结论：
+- 公网 https://ios.ouovo.cc 任意路径（GET/POST、API、后台、下载）都返回 39 字节 `<script src="/_guard/auto.js"></script>`，Server: cdn。域名 CNAME 到 CDN，前置层开了 JS 人机校验。
+- 源站本机 curl（127.0.0.1 / --resolve 127.0.0.1）返回正常 JSON `{"ok":false,"error":"secure_channel_required"}`，源站与 PHP 没问题。
+- 服务端访问日志里没有任何来自手机的真实 POST /api/ 记录 → 请求在 CDN 层就被吃掉了。
+- 客户端拿到 39 字节 HTML（>=29）→ openBlob 失败 → v4Unavailable → 界面文案「通道校验未通过」。
+- 不是 1.3.1 多应用改造引起的，也不是密钥不一致（服务端 storage/config.php 的 api_key 与客户端 Obfs[2]+Obfs[3] 逐字一致）。
+
+CDN 校验算法（_guard/auto.js）：
+- 响应 Set-Cookie: guard=<8位key><3位填充><数字>
+- guardret = base64(rc4(str(n*2+18-2), key))，写 cookie 后 reload
+- 实测：只需带 `guard=...; guardret=...` 两个 cookie 即可回源（Python 复现，v4 加密请求返回正常业务 JSON）
+
+客户端改动（只动网络层，加密通道与拦截逻辑零改动）：
+- Sources/Shared/SecureChannel.swift：
+  - session 关闭系统 cookie 管理（httpShouldSetCookies=false / httpCookieStorage=nil），改为手工 Cookie 头
+  - 新增 guard 一节：识别挑战页 → 解析 Set-Cookie 的 guard → 本地 RC4+base64 算 guardret → 缓存并原样重发一次（guardRetried 防循环）
+  - attemptV4 增加 guardRetried 形参；请求带 Cookie 头
+- 版本保持 1.3.1 / build 129（按要求不升版本）
+
+端到端验证（Python 复现客户端 v4 协议 + guardret）：
+- POST /api/auth/check，pin=73519204，app_id=heimao → 200，响应解密成功，返回 {ok:true, authorized:false, reason:"no_card", ...}
+
+待办：推送触发 GitHub Actions → 下载四机型产物 → 核验包结构/指纹 → 交付。
