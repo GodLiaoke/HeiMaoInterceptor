@@ -196,8 +196,9 @@ final class DnsGuard: ObservableObject {
             }
             let settings = NEDNSOverHTTPSSettings(servers: [server])
             settings.serverURL = url
+            /* NEDNSSettingsManager.isEnabled 是只读属性：写入 dnsSettings 即视为启用，
+               不能手动赋值（build 130 编译错误就是这一行）。 */
             manager.dnsSettings = settings
-            manager.isEnabled = true
             manager.saveToPreferences { err in
                 DispatchQueue.main.async {
                     if let err = err {
