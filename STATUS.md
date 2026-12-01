@@ -1337,3 +1337,43 @@ CDN 校验算法（_guard/auto.js）：
 - POST /api/auth/check，pin=73519204，app_id=heimao → 200，响应解密成功，返回 {ok:true, authorized:false, reason:"no_card", ...}
 
 待办：推送触发 GitHub Actions → 下载四机型产物 → 核验包结构/指纹 → 交付。
+
+---
+
+## 2026-12-02 凌晨 · 2.0.0（build 130）出包上线
+
+### 本轮改动
+- 到期提示写清楚（用户确认的口径：卡密到期后 DNS 通道停服，但描述文件留在手机上会让整台设备解析不了域名，需手动删除才恢复上网）
+  - `Sources/Shared/LicenseModels.swift`：`cardExpired` 的 `blockReason` 追加删除描述文件的指引
+  - `Sources/App/DNSGuardView.swift`：新增 `expireCard` 提醒卡（未到期=提示，已到期=红字「通道已停止解析」+ 删除路径）；安装步骤底部说明改写；新增 `expired` 计算属性
+  - `Sources/App/AppModel.swift`：内置公告第 4 条补同样指引
+  - 服务端 `public/dns/index.php`：安装步骤下加「到期会怎样」说明块；状态轮询识别 `expired`/`revoked` → 标题变「通道已到期/已吊销 · 停止解析」，检测三项变「已停用」，提示框转红并给删除路径；`card_expired` 错误文案补删除指引
+- 编译修复：`NEDNSSettingsManager.isEnabled` 是只读属性（`Sources/App/DnsGuard.swift`），改为只写 `dnsSettings` 启用 —— 2.0.0 上一提交因此编译失败，四机型全红
+
+### 提交
+- `7d71ef7` 2.0.0: 到期提示写清楚
+- `0860623` fix(build): NEDnssettingsManager.isEnabled 只读
+
+### 构建（GitHub Actions run 46729306035）
+- 产物（三份可用）：macos-26 / macos-26-intel / macos-15-intel
+- 版本：2.0.0 / build 130 / MinimumOSVersion 14.0（主程序与隧道扩展一致）
+- 代码段指纹：macos-26 与 macos-26-intel 完全一致 `ba3d0007858c72f0a31a3274b884afa1fc94b96123fb8788a3032fd1589d07b7`（签名包与未签名包同值）；macos-15-intel 为 `f63741b3…`（另一路构建，未采用）
+- 采用 macos-26 产物：
+  - 通用包（TrollStore 预签名）`HeiMao_Pro_v2.0.0_build130_universal.ipa` 1,472,626 B sha256 `d70d14b9d91fd9ae66ad57d12ff427348eddf395a440baf18e5a6b9dc157e6b9`
+  - 未签名备用 `HeiMao_Pro_v2.0.0_build130_unsigned.ipa` 1,447,861 B sha256 `128c007dcd6f1dcbe505df695c2619a2c45d484f56ad0674b4fbb09ea047cb13`
+- `Tools/verify_ipa.py`：RESULT OK；无 LC_CODE_SIGNATURE（未签名包正常）
+
+### 上线
+- 两个包已上传 `/www/wwwroot/ios.ouovo.cc/public/dl/`，sha256 与本地一致
+- `dl/manifest.json` 切到 2.0.0 / 130 / 代码指纹 ba3d…（旧清单备份 `manifest.json.bak_2.0.0`）
+- `app_versions` 新增 id=18：2.0.0 / 130 / force_update=0 / min_version=1.3.0 / active=1
+- 线上实测：
+  - 下载页显示 2.0.0 (130)，两个包公网 200、大小与 sha256 精确对上（走 CDN guard 放行后）
+  - `VersionService::check("ios","1.3.1")` → update_available=true、force=false、latest=2.0.0/130（1.2.x 依旧按 min_version 强制）
+  - 验证页 `/dns/` 公网 200，新「到期会怎样」说明块已生效
+- DNS 验证页改动前已备份 `index.php.bak-dnsfix`
+
+### 遗留 / 说明
+- CDN 人机校验仍开着：1.3.0 老包过不去（1.3.1 起客户端自带放行），要么让用户升 2.0.0，要么在 CDN 后台给 `/api/` 关校验
+- App 内公告未替换（线上仍挂官方声明），要发「2.0.0 已发布」另说
+- `dns_profiles` 表当前 0 条（测试数据已清理），2.0.0 发布后才会产生真实通道
