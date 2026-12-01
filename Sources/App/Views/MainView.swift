@@ -6,11 +6,12 @@ import Combine
 struct MainView: View {
 
     @EnvironmentObject var model: AppModel
+    @ObservedObject var dns = DnsGuard.shared
 
     /// iOS 14 上同一个视图挂两个 `.sheet` 只会认最后一个 —— 设置页因此永远弹不出来。
     /// 1.2.3 改成单一 `.sheet(item:)`，弹哪个由这个枚举决定。
     enum ActiveSheet: String, Identifiable {
-        case settings, rules
+        case settings, rules, dns
         var id: String { rawValue }
     }
 
@@ -62,6 +63,7 @@ struct MainView: View {
                     RuleSetsStrip { activeSheet = .rules }
 
                     licenseCard
+                    dnsCard
                     statsSection
                     footer
                 }
@@ -102,6 +104,7 @@ struct MainView: View {
                 switch sheet {
                 case .settings: SettingsView().environmentObject(model)
                 case .rules:    RulesDetailView().environmentObject(model)
+                case .dns:      DNSGuardView().environmentObject(model)
                 }
             }
         }
@@ -136,6 +139,7 @@ struct MainView: View {
             model.refreshRules()
             model.refreshLocal()
             model.pollStats()
+            model.syncDns { }
         }
     }
 
@@ -406,6 +410,67 @@ struct MainView: View {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - DNS 防护
+
+    private var dnsCard: some View {
+        GlassCard(padding: 16, corner: 24) {
+            VStack(spacing: 13) {
+                HStack(spacing: 8) {
+                    Text("DNS 防护")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundColor(HK.text)
+                    Text("2.0")
+                        .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+                        .foregroundColor(HK.mint)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(HK.mint.opacity(0.14)))
+                    Spacer()
+                    GlassPill(text: dns.statusTitle,
+                              icon: dns.statusTintKey == "mint" ? "checkmark.shield.fill" : "network",
+                              tint: dnsTint)
+                }
+
+                DividerLine()
+
+                HStack(spacing: 10) {
+                    LicenseCell(title: "通道",
+                                value: dns.issued ? "…\(String(dns.dohURL.suffix(6)))" : "未开通",
+                                mono: true,
+                                tint: dns.issued ? HK.text : HK.textFaint)
+                    LicenseCell(title: "到期",
+                                value: dns.issued ? dns.expireText : "—",
+                                mono: false,
+                                tint: dns.issued ? HK.text : HK.textFaint)
+                    LicenseCell(title: "已拦截",
+                                value: dns.issued ? "\(dns.blocked)" : "—",
+                                mono: false,
+                                tint: dns.issued ? HK.mint : HK.textFaint)
+                }
+
+                HStack(spacing: 10) {
+                    GlassButton(title: dns.issued ? "DNS 详情" : "开通 DNS 防护",
+                                icon: "network",
+                                tint: HK.mint) {
+                        activeSheet = .dns
+                    }
+                    GlassButton(title: "重新检测", icon: "waveform.path.ecg", tint: HK.cyan) {
+                        dns.probe(vpnActive: model.tunnelActive) { _ in }
+                        model.syncDns { }
+                    }
+                }
+            }
+        }
+    }
+
+    private var dnsTint: Color {
+        switch dns.statusTintKey {
+        case "mint":  return HK.mint
+        case "amber": return HK.amber
+        default:      return HK.textFaint
         }
     }
 

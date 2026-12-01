@@ -622,6 +622,32 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - DNS 防护（2.0.0）
+
+    /// 隧道是否在跑：跑着的时候系统 DNS 由隧道接管，描述文件处于待命状态
+    var tunnelActive: Bool { tunnel.isConnected }
+
+    /// 刷新 DNS 通道状态（不签发新令牌）
+    func syncDns(completion: (() -> Void)? = nil) {
+        let code = license.code
+        guard !code.isEmpty else { completion?(); return }
+        DnsGuard.shared.refreshStatus(pin: pin, code: code) { _ in
+            completion?()
+        }
+    }
+
+    /// 用当前卡密签发 / 续签一份专属 DNS 描述文件
+    func dnsIssue(completion: ((Bool) -> Void)? = nil) {
+        let code = license.code
+        guard !code.isEmpty, license.isUsable() else {
+            completion?(false)
+            return
+        }
+        DnsGuard.shared.issue(pin: pin, code: code) { ok in
+            completion?(ok)
+        }
+    }
+
     // MARK: - 设置页的刷新动作（结果统一回主界面显示）
 
     /// 点设置里的刷新：先收起设置，结果落在主界面顶部
