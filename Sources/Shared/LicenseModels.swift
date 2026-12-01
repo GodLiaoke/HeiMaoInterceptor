@@ -186,7 +186,7 @@ struct LicenseState: Codable {
                 return "当前设备已被管理员强制下线：\(r)。VPN 已断开、规则已清空"
             }
             return "当前设备已被管理员强制下线。VPN 已断开、规则已清空"
-        case .cardExpired:   return "卡密已到期，防护已停止。续费后点「刷新状态」即可恢复"
+        case .cardExpired:   return "卡密已到期，防护已停止。续费后点「刷新状态」即可恢复。若装过 DNS 描述文件，请到 设置 → 通用 → VPN 与设备管理 里删除它，否则整台设备会解析不了域名"
         case .cardNotFound:  return "这张卡密已不存在，请重新激活"
         case .noCard:        return "当前设备没有绑定卡密"
         case .cardWrongApp:

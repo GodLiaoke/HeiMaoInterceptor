@@ -24,6 +24,7 @@ struct DNSGuardView: View {
                 VStack(spacing: 14) {
                     header
                     statusCard
+                    expireCard
                     addressCard
                     actionCard
                     checkCard
@@ -115,6 +116,29 @@ struct DNSGuardView: View {
                         .padding(10)
                         .background(RoundedRectangle(cornerRadius: 11).fill(HK.amber.opacity(0.09)))
                 }
+            }
+        }
+    }
+
+    /// 到期提醒：卡密到期后通道停服，描述文件仍留在手机上会让整机解析失败
+    private var expireCard: some View {
+        GlassCard(padding: 14, corner: 20) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 7) {
+                    Image(systemName: expired ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(expired ? HK.amber : HK.textFaint)
+                    Text(expired ? "通道已停止解析" : "到期后记得删掉描述文件")
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .foregroundColor(expired ? HK.amber : HK.text)
+                    Spacer()
+                }
+                Text(expired
+                     ? "卡密已到期，这条 DNS 通道已停止服务。描述文件还留在手机上，会让整台设备解析不了域名：打开 设置 → 通用 → VPN 与设备管理，删除「黑猫 DNS 防护」描述文件，网络立刻恢复。续费后回本页重新生成一份即可。"
+                     : "卡密到期后这条通道会立即停止解析，但描述文件不会自己消失，留在手机上会让整台设备解析不了域名。到期请到 设置 → 通用 → VPN 与设备管理 删除它，网络马上恢复；续费后回本页重新生成一份就行。")
+                    .font(.system(size: 11, weight: .regular, design: .rounded))
+                    .foregroundColor(expired ? HK.text : HK.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -235,7 +259,7 @@ struct DNSGuardView: View {
                 step(2, "打开 设置 → 已下载描述文件 → 安装 → 输入锁屏密码")
                 step(3, "回到这里点「重新检测」，第一条变绿就说明加载成功")
                 step(4, "要关闭：设置 → 通用 → VPN 与设备管理 → 删除描述文件")
-                Text("到期后通道自动停止解析，重新验证一次即可续期；描述文件本身随时可以在系统设置里删除。")
+                Text("到期后通道自动停止解析；描述文件还在手机上时请手动删除（设置 → 通用 → VPN 与设备管理），删完网络立即恢复，续费后回本页重新生成即可。")
                     .font(.system(size: 10.5, weight: .regular, design: .rounded))
                     .foregroundColor(HK.textFaint)
                     .fixedSize(horizontal: false, vertical: true)
@@ -290,6 +314,12 @@ struct DNSGuardView: View {
     }
 
     // MARK: - 逻辑
+
+    /// 通道是否已过期（服务端到期即停服）
+    private var expired: Bool {
+        if let exp = dns.expiresAt, exp <= Date() { return true }
+        return false
+    }
 
     private var statusText: String { dns.statusTitle }
 
