@@ -1446,3 +1446,12 @@ CDN 校验算法（_guard/auto.js）：
 - CDN 人机校验仍开着：1.3.0 老包过不去（1.3.1 起客户端自带放行）
 - App 内公告未替换（线上仍挂官方声明）
 - 观察到 pin `67947312` 在 18:31–19:10 持续 `auth_check_fail / window_expired`，需确认是单设备异常还是续期链路问题
+
+### 线上修复（2.0.1 发布后同日 · 20:58）
+
+- **首页下载页的「更新说明」串到别的应用**：`public/index.php` 取版本说明的 SQL 只按 `platform = 'ios' AND active = 1 ORDER BY build DESC` 取一行，**没带 `app_id`**。多应用化之后全表 build 最大的是 `dfm-edg` 3.3.16 / build 346，于是首页显示的是三角洲的公告（"服务端键值下发 + v4 加密通道"）。
+  - 修法：`WHERE app_id = 'heimao' AND platform = 'ios' AND active = 1`
+  - 备份：`/root/bak-index-20261204-205810/index.php.bak`（改动后 `php -l` 通过）
+  - 复验：首页正文 `<div class="notes-text">` 显示「适配验证系统 v2.2.0：更新检测与规则下发补全应用标识；无界面改动。」；`服务端键值下发` / `三角洲` / `dfm-edg` / `瓦手` 关键词均 0 命中；两个包 200（1,473,205 B / 1,448,426 B），代码指纹显示 `93ae fb44 42ad fd74`
+  - 同类问题全站扫过一遍：`FROM app_versions` / `FROM announcements` 共 14 处，其余要么带 `app_id`，要么是后台聚合口径（`VersionService::overview()`、`NoticeService::overview()`），**只有这一处会漏给用户看**
+- 教训：v2.0 多应用化把 `api.php` 与 Service 层都加了 `app_id`，但**没走 Service 的落地页**（`public/index.php` 直接裸查库）被漏掉了。以后再往 `public/*.php` 里写 SQL，一律先问「这张表带 app_id 吗」。
