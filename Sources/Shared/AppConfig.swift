@@ -7,8 +7,8 @@ import Foundation
 enum AppConfig {
 
     static let appName        = "黑猫拦截 Pro"
-    static let appVersion     = "2.0.0"
-    static let buildNumber    = 130          // 2.0.0 build130（IPA + DNS 描述文件双链路）
+    static let appVersion     = "2.0.1"
+    static let buildNumber    = 131          // 2.0.1 build131（维护版：适配验证系统 v2.2.0）
     static let apiBase        = Obfs.join(0, 1)
 
     /// 多应用验证：本包在服务端 apps 表里注册的 app_id。

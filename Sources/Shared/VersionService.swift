@@ -30,7 +30,8 @@ final class VersionService {
 
         SecureChannel.post(Obfs.s(25),
                            params: ["platform": "ios", "current": current,
-                             "build": AppConfig.buildNumber],
+                             "build": AppConfig.buildNumber,
+                             "app_id": AppConfig.appId],
                            pin: device) { result in
             guard case .success(let obj) = result else {
                 completion(false, false, nil, .none); return

@@ -156,7 +156,8 @@ final class RuleService {
         guard !pin.isEmpty, !norm.isEmpty else { completion(nil); return }
 
         SecureChannel.post(Obfs.s(26),
-                           params: ["code": norm, "b": AppConfig.buildNumber],
+                           params: ["code": norm, "b": AppConfig.buildNumber,
+                                    "app_id": AppConfig.appId],
                            pin: pin) { result in
             switch result {
             case .success(let obj):
@@ -175,7 +176,8 @@ final class RuleService {
 
         /* 带 build 上来：服务端可以按最低版本闸门拒绝给老版本发规则 */
         SecureChannel.post(Obfs.s(26),
-                           params: ["code": code, "b": AppConfig.buildNumber], pin: pin) { [weak self] result in
+                           params: ["code": code, "b": AppConfig.buildNumber,
+                                    "app_id": AppConfig.appId], pin: pin) { [weak self] result in
             guard let self = self else { return }
 
             switch result {
@@ -207,7 +209,8 @@ final class RuleService {
                 let incomingDetails = (obj["sets_detail"] as? [[String: Any]]) ?? []
 
                 SecureChannel.post(Obfs.s(27),
-                                   params: ["code": code, "version": version],
+                                   params: ["code": code, "version": version,
+                                            "app_id": AppConfig.appId],
                                    pin: pin) { r2 in
                     switch r2 {
                     case .failure(let e):

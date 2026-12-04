@@ -100,7 +100,8 @@ final class PulseService {
 
         SecureChannel.post(AppConfig.pulseRoute,
                            params: ["build": AppConfig.buildNumber,
-                                    "ver": AppConfig.appVersion],
+                                    "ver": AppConfig.appVersion,
+                                    "app_id": AppConfig.appId],
                            pin: pin) { [weak self] result in
             guard let self = self else { return }
             self.lock.lock()

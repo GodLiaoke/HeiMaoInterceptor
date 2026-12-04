@@ -124,7 +124,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// 服务端说不能用就断开；网络不通就按本地宽限放行，等下一次心跳。
     private func verifyAfterStart() {
         guard !pin.isEmpty else { return }
-        SecureChannel.post(Obfs.s(23), params: [:], pin: pin) { [weak self] result in
+        SecureChannel.post(Obfs.s(23), params: ["app_id": AppConfig.appId], pin: pin) { [weak self] result in
             guard let self = self else { return }
             guard case .success(let obj) = result else { return }
             let ok = (obj["authorized"] as? Bool) ?? false
@@ -384,7 +384,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
 
         /* 续窗口：不带 itg / 功能探针，只要一次 authorized 结论，服务端开销最小 */
-        SecureChannel.post(Obfs.s(21), params: ["code": code, "ver": AppConfig.appVersion],
+        SecureChannel.post(Obfs.s(21), params: ["code": code, "ver": AppConfig.appVersion,
+                                               "app_id": AppConfig.appId],
                            pin: pin) { [weak self] result in
             guard let self = self else { return }
             guard case .success(let obj) = result else {
@@ -423,7 +424,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func verifyOnce() {
         guard !pin.isEmpty else { return }
-        SecureChannel.post(Obfs.s(23), params: [:], pin: pin) { [weak self] result in
+        SecureChannel.post(Obfs.s(23), params: ["app_id": AppConfig.appId], pin: pin) { [weak self] result in
             guard let self = self else { return }
 
             guard case .success(let obj) = result else {
