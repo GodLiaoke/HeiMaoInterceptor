@@ -1377,3 +1377,72 @@ CDN 校验算法（_guard/auto.js）：
 - CDN 人机校验仍开着：1.3.0 老包过不去（1.3.1 起客户端自带放行），要么让用户升 2.0.0，要么在 CDN 后台给 `/api/` 关校验
 - App 内公告未替换（线上仍挂官方声明），要发「2.0.0 已发布」另说
 - `dns_profiles` 表当前 0 条（测试数据已清理），2.0.0 发布后才会产生真实通道
+
+---
+
+## 2026-12-04 晚 · 2.0.1（build 131）维护版：适配验证系统 v2.2.0
+
+### 本轮改动（客户端）
+
+- **版本号**：`project.yml` 与 `Sources/Shared/AppConfig.swift` 双端 2.0.0/130 → **2.0.1/131**
+  - 三处 `Info.plist` 用 `$(MARKETING_VERSION)` / `$(CURRENT_PROJECT_VERSION)` 继承，不用单独改
+  - build 必须 >130：`VersionService.check()` 里 `latestBuild <= AppConfig.buildNumber` 会直接吞掉更新提示
+- **补齐 `app_id`（多应用口径收口）**：以下调用点以前不带 `app_id`，全靠服务端 `AppService::normalise('')→heimao` 兜底，本次统一带上 `AppConfig.appId`
+  - `app/version`（VersionService）、`rules/manifest`（RuleService 两处）、`rules/download`（RuleService）
+  - `app/pulse`（PulseService）
+  - `auth/check`（LicenseClient；隧道扩展两处 `params: [:]`）
+  - `session/renew`（隧道扩展侧）
+  - 对 heimao 行为零变化；补齐后 15 处 `SecureChannel.post` 全部带应用标识
+
+### 明确不改的东西
+
+- v4 通道协议零改动（IV / AAD / HKDF info / 签名串 / CDN guard 放行 全部原样）
+- 心跳节奏不变（前台 25s pulse、90s renew、扩展 150s；熔断仍是 12 次，不为对齐服务端文档改 3 次）
+- `app/payload` 仍未接入（线上 0 条下发内容）
+- 拦截内核语义、看门狗封签顺序、规则包解密参数未动
+
+### 提交
+
+- `bbbe382` 2.0.1: 版本号 131 + 补全 app_id（适配验证系统 v2.2.0）
+
+### 构建（GitHub Actions run 47322710234）
+
+- 四机型全部 success（macos-26 / macos-26-intel / macos-15 / macos-15-intel），采用 **macos-26**
+- 版本：2.0.1 / build 131 / MinimumOSVersion 14.0（主程序与隧道扩展一致）
+- 代码段指纹：`93aefb4442adfd741a3f531c4dda289faeeab4fb83cee9c719c59f1d88cb5d4a`（签名包与未签名包同值；macos-26-intel 亦同值）
+- 产物：
+  - `HeiMao_Pro_v2.0.1_build131_universal.ipa`  1,473,205 B  sha256 `b261fc8f56ba73e11dbce319e5f35150feb5e72f54ce9f5d3f6d92ce772fba10`
+  - `HeiMao_Pro_v2.0.1_build131_unsigned.ipa`   1,448,426 B  sha256 `faebbdabacfe594f3c758f6a1a258f9a74a5a35bf09ccd405fb02961ab4bd6d0`
+- `Tools/verify_ipa.py`：RESULT OK（双端 2.0.1/131、MinimumOSVersion 14.0、权限 755、通用包三二进制有 LC_CODE_SIGNATURE / 未签名包无）
+- CI 硬校验全绿：SYNTAX_OK / SEAL_DONE / GUARD_OK / COMPAT_OK / PRUNE_OK / OBF_OK / SYMBOL_OK / ENT_OK / ATS_OK / SIGN_PHASE_OK
+- 二进制明文扫描：`ef60b1af` / `ios.ouovo` / `heimao-salt` / `223.5.5.5` / `HeiMaoClub` / `t.me` 均 0 命中
+
+### 上线（2026-12-04 19:17–19:19 CST）
+
+- 两个包已上传 `/www/wwwroot/ios.ouovo.cc/public/dl/`，远端 sha256 与本地逐字节一致
+- `/dl/` 清理：1.2.8 / 1.3.0 / 1.3.1 共 6 个历史包移入 `archive_old/`；`EDG-R20.ipa`、`SakuraRuntime-3.3.16.ipa` 移到 `/www/wwwroot/_foreign_ipa/`（目录从 77MB 降到 14MB）
+- `dl/manifest.json` 切到 2.0.1 / 131 / 代码指纹 `93aefb44…`，两包 sha256+size 已写入
+- `app_versions` 新增 **id=21**：`2.0.1 / 131 / force_update=0 / min_version=1.3.0 / active=1 / url=https://ios.ouovo.cc`
+  - `url` 按所有者口径**仍指首页**：下载页同时给「巨魔/自签通用包」与「备用未签名包」两个选择
+- 线上实测（v4 真实通道，直连源站）：
+  - `current=2.0.0` → update=true、force=false、latest=2.0.1/131、url=首页
+  - `current=2.0.1` → update=false
+  - `current=1.3.1` / `1.3.0` → update=true、force=false
+  - 下载页 200 且显示 2.0.1 (131)；两个 ipa 公网 200、大小与 sha256 对得上
+- 运维状态（按所有者要求，编译成功后收尾）：
+  - `maintenance_on` 1 → **0**（19:18:58，`maintenance_reason` 一并清空）
+  - `card_timer_paused` 1 → **0**（19:18:59，52 张在保卡补回 3561 秒，累计暂停 7524 秒）
+  - `app/pulse` 实测返回 `maintenance{on:false}`、`timer_paused:false`
+
+### 备份 / 回滚
+
+- `/root/bak-2.0.1-20261204-191754/`（旧 `manifest.json` + `app_versions` 快照）
+- `/www/backup/db/db_20261204_191755.sql.gz`（数据库）、`code_20261204_191755.tar.gz`（代码）
+- 回滚：`DELETE FROM app_versions WHERE id=21` → 还原 `manifest.json` → 两个 2.0.1 包移回 `archive_old/`（如需放开旧包再从 `archive_old/` 移回）
+
+### 遗留 / 待定
+
+- **1.3.0 不再被强制更新**：force 现在挂在最新行（id=21，force_update=0、min_version=1.3.0）上；之前是被 id=18 的 `force_update=1` 顺带强推的。要恢复「1.3.0 及以下强推」，把 min_version 改成 `1.3.1`，或 force_update 改 `1`
+- CDN 人机校验仍开着：1.3.0 老包过不去（1.3.1 起客户端自带放行）
+- App 内公告未替换（线上仍挂官方声明）
+- 观察到 pin `67947312` 在 18:31–19:10 持续 `auth_check_fail / window_expired`，需确认是单设备异常还是续期链路问题
