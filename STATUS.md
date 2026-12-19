@@ -1455,3 +1455,71 @@ CDN 校验算法（_guard/auto.js）：
   - 复验：首页正文 `<div class="notes-text">` 显示「适配验证系统 v2.2.0：更新检测与规则下发补全应用标识；无界面改动。」；`服务端键值下发` / `三角洲` / `dfm-edg` / `瓦手` 关键词均 0 命中；两个包 200（1,473,205 B / 1,448,426 B），代码指纹显示 `93ae fb44 42ad fd74`
   - 同类问题全站扫过一遍：`FROM app_versions` / `FROM announcements` 共 14 处，其余要么带 `app_id`，要么是后台聚合口径（`VersionService::overview()`、`NoticeService::overview()`），**只有这一处会漏给用户看**
 - 教训：v2.0 多应用化把 `api.php` 与 Service 层都加了 `app_id`，但**没走 Service 的落地页**（`public/index.php` 直接裸查库）被漏掉了。以后再往 `public/*.php` 里写 SQL，一律先问「这张表带 app_id 吗」。
+
+---
+
+## 2026-12-19 · 2.1.0（build 132）：全面下线 DNS 防护 + 游戏专属适配
+
+### 客户端
+
+- **删除 DNS 防护整条线**
+  - 删文件：`Sources/App/DnsGuard.swift`、`Sources/App/DNSGuardView.swift`
+  - `MainView`：去掉 DNS 卡、DNS sheet、onAppear 的 `syncDns`
+  - `AppModel`：删 `syncDns / dnsIssue / tunnelActive`，内置公告与 `LicenseModels` 到期文案里的「删除 DNS 描述文件」提示一并去掉
+  - 隧道内核里的 DNS 接管（DNSMessage / DNSProxy / sinkhole）**未动**——那是拦截能力，不是 DNS 防护产品
+  - 版本：2.1.0 / build 132
+- **新增「游戏专属适配」**（主界面，六选一）
+  - 选项：无畏契约 `wyqy` / 三角洲国服 `sjzgf` / 王者荣耀 `wzry` / 和平精英 `hpjy` / 萤火突击 `yhtj` / 暗区突围 `aqtw`
+  - 新增 `Sources/Shared/GameProfile.swift`：`GameProfile` 枚举 + `GameProfileStore`（UserDefaults `heimao.game.profile`）
+  - `RuleService` 的 `rules/manifest ×2`、`rules/download` 全部带上 `game` 参数
+  - `AppModel.setGameProfile(_:)`：换游戏 → `RuleService.clear()` → 按新 game 重新拉包 → 隧道热更新
+  - 服务端没有该游戏专属规则时自动回落通用包，界面永远显示「已开启」（不显示「空 / 未配置」）
+
+### 服务端
+
+- **规则库新增 game 维度（独立分类）**
+  - `rule_sets.game` varchar(32) DEFAULT ''，`rule_packs.game` varchar(32) DEFAULT ''，各加一条索引
+  - `RuleSetService`：`GAMES` 常量 + `normaliseGame / gameLabel / setsForGame`；`all / get / enabledSets / enabledDetail / enabledNames / save / rebuild` 全部带 game
+  - `RulesService::current($tier, $game)`：先找「本游戏 + 本等级」→ 再找「通用(game='') + 本等级」→ 最后回退最新包
+  - `RulesService::manifest(..., $game)`：返回增加 `game` / `pack_game`；`sets / sets_detail` 按 game 过滤（通用 + 本游戏）
+  - `api.php`：`rules/manifest`、`rules/download` 读 `game` 并传给 Service（manifest 同时把 `$appId` 传上了）
+  - 后台：`admin/index.php` 规则库列表加「游戏适配」列，新建/编辑规则集加「游戏专属适配」下拉（通用 / 6 个游戏）
+  - 语义：**game='' 的规则集对全部游戏生效**（进入每个游戏的合并包）；某游戏没有专属规则集时不单独建包，下载时回落通用包
+- **DNS 全部下线**
+  - `api.php`：删 `require DnsService.php` 与 `dns/issue`、`dns/status` 两条路由
+  - 删 `app/Services/DnsService.php`、`public/dns/`（index/api/profile）、`cron/dns_sync.php`，crontab 去掉 dns_sync
+  - `systemctl stop hmdns && disable`（8055/8056 已无监听）
+  - nginx：移走 `extension/ios.ouovo.cc/doh.conf`（`/d/<token>/dns-query` 路由），`nginx -t` 通过并 reload
+  - `/dns/`、`/d/<token>/dns-query` 实测 404；`dns/issue` 回 `not_found`
+  - 遗留：`/dns-query`、`/dns-7f3c91ad2b6e4c58`、`/xy-license/` 仍指向 8053 老 Python（EDG 的 UAM / 授权在用，不属于黑猫 DNS 防护）——未动
+
+### 构建（GitHub Actions run 50466650424）
+
+- 提交 `68d9fc5`；macos-26 / macos-15 均 success，采用 macos-26
+- 版本 2.1.0 / build 132 / MinimumOSVersion 14.0（双端一致）
+- 代码段指纹 `dd759ca9ad1b9b5a5145dd4e1661b23f800e56d6a20615ae1fe3686c389e16e3`（签名包 = 未签名包）
+- `HeiMao_Pro_v2.1.0_build132_universal.ipa` 1,416,930 B sha256 `6298a4ff6b328cf2b262f29224c5447d6aecb4468b477fcf3d229af47a311161`
+- `HeiMao_Pro_v2.1.0_build132_unsigned.ipa`  1,393,742 B sha256 `6c605f61d913e76e21a3ea4f41a08f6dd8d4581cc2b5bc9d36817cd06cf51262`
+- `verify_ipa.py` RESULT OK（主程序 1,150,064 B，比 2.0.1 小约 116 KB —— DNS 防护代码真的删掉了）
+
+### 上线
+
+- `/dl/`：2.0.0 两个包移入 `archive_old/`，现留 2.0.1 + 2.1.0；`manifest.json` 切 2.1.0/132/新指纹
+- `app_versions` 新增 **id=22**：2.1.0 / 132 / force_update=1 / min_version=1.3.0 / url=首页
+- 实测：`current=2.0.1` → update=true、force=true、latest=2.1.0/132
+- 服务端游戏维度实测（临测后已清理）：
+  - 建一条 `game=wyqy` 的规则集 → `manifest(game=wyqy)` 版本 16377B 与 `manifest(game='')` 16335B **不同**，sets 含该套
+  - `game=sjzgf`（无专属）→ 回落通用包，版本与 `game=''` 一致
+  - 清掉测试规则集与测试卡后重建，rule_packs 回到 4 个通用包
+
+### 备份 / 回滚
+
+- `/root/bak-2.1.0-<时间>/`（4 个 PHP 原件 + public_dns + DnsService.php + dns_sync.php + doh.conf + crontab）
+- `/root/bak-2.1.0-rel-<时间>/`（旧 manifest.json + index.php + app_versions）
+- 数据库：`/www/backup/db/db_20261219_164027.sql.gz`（迁移前）、`db_20261219_164630.sql.gz`
+- 回滚 DNS：恢复 public_dns / DnsService.php / dns_sync.php / doh.conf / crontab，`systemctl enable --now hmdns`，nginx reload
+- 回滚代码：cp 备份文件覆盖 + `DELETE FROM app_versions WHERE id=22`
+
+### 需注意
+
+- **仍有 4 个有效 DNS 令牌**（`tokens.json` 29 条里 4 条未过期未吊销）。这些设备若还装着描述文件，DoH 已 404 → 解析会失败，用户需到 设置 → 通用 → VPN 与设备管理 手动删除描述文件。App 2.1.0 的 DNS 页面已删，内部提醒也去掉了，**建议后台发一条公告说明**
