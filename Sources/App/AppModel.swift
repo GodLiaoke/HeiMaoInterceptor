@@ -28,7 +28,7 @@ final class AppModel: ObservableObject {
     /// 云端公告拉不到时的兜底：主界面必须永远有公告位，不能空白
     static let builtinNotice = LicenseClient.Announcement(
         title: "欢迎使用 \(AppConfig.appName)",
-        content: "1. 首次使用请到「设置 · 卡密授权」输入卡密激活；激活后主界面会显示到期时间和规则版本。\n2. 主界面那个大圆球就是总开关，点一下开启、再点一下关闭，没有第二个按钮。\n3. 开启后只接管规则命中范围内的连接，正常上网不受影响。\n4. 卡密到期或被作废时，防护会自动关闭；若装过 DNS 描述文件，到期后请到 设置 → 通用 → VPN 与设备管理 删除它，否则整台设备会解析不了域名。\n5. 有问题或需要续期，请在设置页刷新状态，或重新激活卡密。",
+        content: "1. 首次使用请到「设置 · 卡密授权」输入卡密激活；激活后主界面会显示到期时间和规则版本。\n2. 主界面那个大圆球就是总开关，点一下开启、再点一下关闭，没有第二个按钮。\n3. 开启后只接管规则命中范围内的连接，正常上网不受影响。\n4. 卡密到期或被作废时，防护会自动关闭；续费后点「刷新状态」即可恢复。\n5. 有问题或需要续期，请在设置页刷新状态，或重新激活卡密。",
         updatedAt: "")
 
     /// 主界面公告位实际展示的内容（云端优先）
@@ -68,6 +68,8 @@ final class AppModel: ObservableObject {
     @Published var licenseInput: String = ""
     /// 拦截模式：规则 / 全局（1.2.3）
     @Published var interceptMode: InterceptMode = ConfigStore.shared.mode
+    /// 游戏专属适配（2.1.0）：六选一，未选 = 通用规则
+    @Published var gameProfile: GameProfile? = GameProfileStore.shared.selected
     /// 规则包 #PORT 段是否参与拦截（1.2.7）
     ///
     /// 恢复成用户开关，默认关闭；打开后核心端口仍然放行。
@@ -622,32 +624,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // MARK: - DNS 防护（2.0.0）
-
-    /// 隧道是否在跑：跑着的时候系统 DNS 由隧道接管，描述文件处于待命状态
-    var tunnelActive: Bool { tunnel.isConnected }
-
-    /// 刷新 DNS 通道状态（不签发新令牌）
-    func syncDns(completion: (() -> Void)? = nil) {
-        let code = license.code
-        guard !code.isEmpty else { completion?(); return }
-        DnsGuard.shared.refreshStatus(pin: pin, code: code) { _ in
-            completion?()
-        }
-    }
-
-    /// 用当前卡密签发 / 续签一份专属 DNS 描述文件
-    func dnsIssue(completion: ((Bool) -> Void)? = nil) {
-        let code = license.code
-        guard !code.isEmpty, license.isUsable() else {
-            completion?(false)
-            return
-        }
-        DnsGuard.shared.issue(pin: pin, code: code) { ok in
-            completion?(ok)
-        }
-    }
-
     // MARK: - 设置页的刷新动作（结果统一回主界面显示）
 
     /// 点设置里的刷新：先收起设置，结果落在主界面顶部
@@ -797,6 +773,22 @@ final class AppModel: ObservableObject {
         tunnel.restart()
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             self?.switching = false
+        }
+    }
+
+    /// 游戏专属适配（2.1.0）：换游戏 → 作废旧规则 → 按 game 重新拉包 → 隧道热更新
+    ///
+    /// 服务端没有该游戏的专属规则集时自动回落「通用包」，所以这里永远走正常流程，
+    /// 界面不会出现「空」「未配置」这种状态。
+    func setGameProfile(_ g: GameProfile) {
+        guard gameProfile != g else { return }
+        GameProfileStore.shared.selected = g
+        gameProfile = g
+        RuleService.shared.clear()
+        refreshRules()
+        loadRules(force: true, requireTunnel: false) { [weak self] ok in
+            guard let self = self, !ok else { return }
+            self.publishResult("「\(g.title)」专属规则将在下次同步时生效")
         }
     }
 

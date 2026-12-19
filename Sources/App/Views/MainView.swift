@@ -6,12 +6,11 @@ import Combine
 struct MainView: View {
 
     @EnvironmentObject var model: AppModel
-    @ObservedObject var dns = DnsGuard.shared
 
     /// iOS 14 上同一个视图挂两个 `.sheet` 只会认最后一个 —— 设置页因此永远弹不出来。
     /// 1.2.3 改成单一 `.sheet(item:)`，弹哪个由这个枚举决定。
     enum ActiveSheet: String, Identifiable {
-        case settings, rules, dns
+        case settings, rules
         var id: String { rawValue }
     }
 
@@ -60,10 +59,11 @@ struct MainView: View {
 
                     modeSelector
 
+                    gameCard
+
                     RuleSetsStrip { activeSheet = .rules }
 
                     licenseCard
-                    dnsCard
                     statsSection
                     footer
                 }
@@ -104,7 +104,6 @@ struct MainView: View {
                 switch sheet {
                 case .settings: SettingsView().environmentObject(model)
                 case .rules:    RulesDetailView().environmentObject(model)
-                case .dns:      DNSGuardView().environmentObject(model)
                 }
             }
         }
@@ -139,7 +138,6 @@ struct MainView: View {
             model.refreshRules()
             model.refreshLocal()
             model.pollStats()
-            model.syncDns { }
         }
     }
 
@@ -413,65 +411,71 @@ struct MainView: View {
         }
     }
 
-    // MARK: - DNS 防护
+    // MARK: - 游戏专属适配（2.1.0）
 
-    private var dnsCard: some View {
-        GlassCard(padding: 16, corner: 24) {
-            VStack(spacing: 13) {
+    private var gameCard: some View {
+        GlassCard(padding: 14, corner: 22) {
+            VStack(spacing: 11) {
                 HStack(spacing: 8) {
-                    Text("DNS 防护")
+                    Text("游戏专属适配")
                         .font(.system(size: 13, weight: .bold, design: .rounded))
                         .foregroundColor(HK.text)
-                    Text("2.0")
-                        .font(.system(size: 9.5, weight: .heavy, design: .rounded))
-                        .foregroundColor(HK.mint)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(HK.mint.opacity(0.14)))
-                    Spacer()
-                    GlassPill(text: dns.statusTitle,
-                              icon: dns.statusTintKey == "mint" ? "checkmark.shield.fill" : "network",
-                              tint: dnsTint)
+                    Spacer(minLength: 0)
+                    GlassPill(text: model.gameProfile == nil ? "已开启 · 通用" : "已开启 · 专属",
+                              icon: "checkmark.seal.fill", tint: HK.mint)
                 }
 
-                DividerLine()
-
-                HStack(spacing: 10) {
-                    LicenseCell(title: "通道",
-                                value: dns.issued ? "…\(String(dns.dohURL.suffix(6)))" : "未开通",
-                                mono: true,
-                                tint: dns.issued ? HK.text : HK.textFaint)
-                    LicenseCell(title: "到期",
-                                value: dns.issued ? dns.expireText : "—",
-                                mono: false,
-                                tint: dns.issued ? HK.text : HK.textFaint)
-                    LicenseCell(title: "已拦截",
-                                value: dns.issued ? "\(dns.blocked)" : "—",
-                                mono: false,
-                                tint: dns.issued ? HK.mint : HK.textFaint)
-                }
-
-                HStack(spacing: 10) {
-                    GlassButton(title: dns.issued ? "DNS 详情" : "开通 DNS 防护",
-                                icon: "network",
-                                tint: HK.mint) {
-                        activeSheet = .dns
-                    }
-                    GlassButton(title: "重新检测", icon: "waveform.path.ecg", tint: HK.cyan) {
-                        dns.probe(vpnActive: model.tunnelActive) { _ in }
-                        model.syncDns { }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8),
+                                    GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(GameProfile.allCases, id: \.rawValue) { g in
+                        gameButton(g)
                     }
                 }
+
+                Text(model.gameProfile == nil
+                     ? "选择常玩的游戏，开启专属规则优化；不选按通用规则执行"
+                     : "已针对「\(model.gameProfile?.title ?? "")」开启专属规则优化")
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundColor(HK.textFaint)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    private var dnsTint: Color {
-        switch dns.statusTintKey {
-        case "mint":  return HK.mint
-        case "amber": return HK.amber
-        default:      return HK.textFaint
+    private func gameButton(_ g: GameProfile) -> some View {
+        let selected = model.gameProfile == g
+        let tint = HK.cyan
+        return Button {
+            guard model.gameProfile != g else { return }
+            UISelectionFeedbackGenerator().selectionChanged()
+            model.setGameProfile(g)
+        } label: {
+            HStack(spacing: 5) {
+                Text(g.title)
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 10.5, weight: .bold))
+                }
+            }
+            .foregroundColor(selected ? tint : HK.textDim)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(selected ? tint.opacity(0.16) : Color.white.opacity(0.045))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .stroke(selected ? tint.opacity(0.45) : Color.white.opacity(0.10),
+                                    lineWidth: selected ? 0.9 : 0.7)
+                    )
+            )
         }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 统计
