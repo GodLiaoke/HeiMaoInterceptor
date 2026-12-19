@@ -70,6 +70,8 @@ final class AppModel: ObservableObject {
     @Published var interceptMode: InterceptMode = ConfigStore.shared.mode
     /// 游戏专属适配（2.1.0）：六选一，未选 = 通用规则
     @Published var gameProfile: GameProfile? = GameProfileStore.shared.selected
+    /// 记住卡密（2.1.1）：关掉后卡密不落盘，重启需重新输入
+    @Published var rememberCode: Bool = ConfigStore.shared.rememberCode
     /// 规则包 #PORT 段是否参与拦截（1.2.7）
     ///
     /// 恢复成用户开关，默认关闭；打开后核心端口仍然放行。
@@ -776,20 +778,55 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 游戏专属适配（2.1.0）：换游戏 → 作废旧规则 → 按 game 重新拉包 → 隧道热更新
+    /// 游戏专属适配（2.1.1 修正）：选游戏本身**绝不拉规则**
     ///
-    /// 服务端没有该游戏的专属规则集时自动回落「通用包」，所以这里永远走正常流程，
-    /// 界面不会出现「空」「未配置」这种状态。
+    /// 规则只能在「开启防护」那一刻下发（见 toggle() 的 verify → loadRules → tunnel.start）。
+    /// 所以这里分两种情况：
+    ///   - 防护没在跑：只保存选择，下次开防护按新 game 下发；
+    ///   - 防护正在跑：按「关闭即卸载」的既有约定停掉隧道并清空规则，
+    ///     由 3 秒一次的 protectionGuard 按新 game 重新走一次「拉规则 → 起隧道」。
     func setGameProfile(_ g: GameProfile) {
         guard gameProfile != g else { return }
         GameProfileStore.shared.selected = g
         gameProfile = g
+
+        guard tunnel.isConnected else {
+            publishResult("已选择「\(g.title)」· 开启防护时按该游戏下发专属规则")
+            return
+        }
+        wantsProtection = true
+        autoStartCount = 0
+        lastAutoStart = .distantPast
+        tunnel.stop()
         RuleService.shared.clear()
         refreshRules()
-        loadRules(force: true, requireTunnel: false) { [weak self] ok in
-            guard let self = self, !ok else { return }
-            self.publishResult("「\(g.title)」专属规则将在下次同步时生效")
-        }
+        publishResult("已切换为\(g.title)，正在重新下发专属规则…")
+    }
+
+    // MARK: - 记住卡密 / 退出登录（2.1.1）
+
+    func setRememberCode(_ on: Bool) {
+        ConfigStore.shared.rememberCode = on
+        rememberCode = on
+        publishResult(on ? "已开启记住卡密" : "已关闭记住卡密 · 重启后需要重新输入卡密")
+    }
+
+    /// 退出登录：停防护 → 卸规则 → 抹掉授权与卡密 → 回到未授权状态
+    ///
+    /// 设备码（pin）不动：还是这台设备，重新输入同一张卡密可以直接再激活，不占新设备名额。
+    func logout() {
+        wantsProtection = false
+        autoStartCount = 0
+        if tunnel.isConnected { tunnel.stop() }
+        ConfigStore.shared.clearLicense()
+        RuleService.shared.clear()
+        license = ConfigStore.shared.license
+        authorized = false
+        authAlert = nil
+        rulesError = nil
+        licenseInput = ""
+        refreshRules()
+        publishResult("已退出登录 · 卡密与规则已清除")
     }
 
     /// #PORT 段开关：同样要重连才生效（1.2.7 恢复给用户）

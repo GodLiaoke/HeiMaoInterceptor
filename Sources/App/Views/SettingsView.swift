@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var copied = false
     /// 卡密输入框（UIKit 版）。用来在页面出现后主动拉起键盘
     @StateObject private var cardFocus = CardCodeFocus()
+    @State private var confirmLogout = false
 
     /// 本机安装包代码段指纹（`__TEXT,__text` 的 SHA-256 前 16 位）
     ///
@@ -204,6 +205,51 @@ struct SettingsView: View {
                     InfoRow(title: "最后确认",
                             value: model.license.verifiedAt.map { SettingsView.timeText($0) } ?? "未校验")
                     InfoRow(title: "规则版本", value: model.ruleSource)
+
+                    DividerLine()
+
+                    /* 2.1.1：记住卡密开关（关掉后卡密不落盘，重启 App 要重新输入） */
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("记住卡密")
+                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .foregroundColor(HK.text)
+                            Text("关闭后卡密不再保存，重启 App 需要重新输入")
+                                .font(.system(size: 9.5, weight: .regular, design: .rounded))
+                                .foregroundColor(HK.textFaint)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 4)
+                        HMInlineSwitch(isOn: model.rememberCode) { on in
+                            model.setRememberCode(on)
+                        }
+                    }
+
+                    /* 2.1.1：退出登录（两段确认，防误触） */
+                    if !model.license.code.isEmpty || model.authorized {
+                        Button {
+                            if confirmLogout {
+                                confirmLogout = false
+                                model.logout()
+                            } else {
+                                confirmLogout = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                                    confirmLogout = false
+                                }
+                            }
+                        } label: {
+                            Text(confirmLogout ? "再点一次确认退出登录" : "退出登录")
+                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .foregroundColor(HK.pink)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                                .fill(HK.pink.opacity(0.12))
+                                                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                                            .stroke(HK.pink.opacity(0.30), lineWidth: 0.7)))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
         }

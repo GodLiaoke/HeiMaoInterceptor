@@ -18,6 +18,7 @@ final class ConfigStore {
     private let statsKey   = "hm.stats.v1"
     private let modeKey    = "hm.mode.v1"
     private let portBlockKey = "hm.portblock.v1"
+    private let rememberKey  = "hm.remember.code.v1"
 
     private let lock = NSRecursiveLock()
     private var _license: LicenseState
@@ -67,6 +68,22 @@ final class ConfigStore {
         return p.isEmpty ? ConfigStore.makePin() : p
     }
 
+    // MARK: - 记住卡密（2.1.1）
+
+    /// 记住卡密：默认开（保持老行为）。
+    /// 关掉后卡密不落盘 —— 本次运行还在内存里，重启 App 就必须重新输入。
+    var rememberCode: Bool {
+        get {
+            if defaults.object(forKey: rememberKey) == nil { return true }
+            return defaults.bool(forKey: rememberKey)
+        }
+        set {
+            defaults.set(newValue, forKey: rememberKey)
+            /* 立刻按新开关重写一次落盘内容：关 → 把已存卡密抹掉；开 → 把内存里的卡密补写回去 */
+            save(license: license)
+        }
+    }
+
     // MARK: - 授权
 
     func save(license st: LicenseState) {
@@ -76,7 +93,16 @@ final class ConfigStore {
         /* 被调试 / 被注入时只在内存里生效，不写盘：
            这种环境下读不到能直接复制走的授权数据 */
         guard Integrity.shared.trustedLocally else { return }
-        if let body = try? JSONEncoder().encode(st) {
+        var stored = st
+        if !rememberCode {
+            /* 不记住卡密：落盘副本里把卡密抹掉，文件被拿走也拿不到卡密 */
+            stored.code = ""
+            stored.authorized = false
+            stored.sessionUntil = nil
+            stored.verdict = .noCard
+            stored.verifiedAt = nil
+        }
+        if let body = try? JSONEncoder().encode(stored) {
             defaults.set(LicenseSeal.seal(body), forKey: licenseKey)
         }
     }

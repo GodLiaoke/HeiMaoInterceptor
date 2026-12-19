@@ -15,8 +15,22 @@ final class RuleService {
 
     static let shared = RuleService()
 
-    /// 规则明文（仅内存）
-    private(set) var text: String?
+    /// 规则明文不直接驻留：内存里只放 AES-256-GCM 密文，密钥同样只在内存（每次载入换新）
+    ///
+    /// 2.1.1：以前是明文 String 常驻，dump 内存就能拿到整份规则；
+    /// 现在 sealedText + memKey 成对保存，读的时候现解，关防护/失效时一起清掉。
+    private var sealedText: Data?
+    private var memKey: SymmetricKey?
+
+    /// 规则明文（现解现用，不落地、不长期驻留）
+    var text: String? {
+        guard let sealed = sealedText, let key = memKey,
+              let box = try? AES.GCM.SealedBox(combined: sealed),
+              let plain = try? AES.GCM.open(box, using: key),
+              let s = String(data: plain, encoding: .utf8) else { return nil }
+        return s
+    }
+
     private(set) var version: String = ""
     private(set) var loadedAt: Date?
     private(set) var counts: (ips: Int, domains: Int, ports: Int) = (0, 0, 0)
@@ -52,7 +66,7 @@ final class RuleService {
         setCount = UserDefaults.standard.integer(forKey: RuleService.countKey)
     }
 
-    var isLoaded: Bool { text != nil }
+    var isLoaded: Bool { sealedText != nil }
 
     /// 界面上的短版本：服务端版本是 `20261117.1854.1s.f695a5` 这种长串，
     /// 直接塞进一行会被压成小字或截断，这里转成「11-17 18:54」。
@@ -78,7 +92,8 @@ final class RuleService {
     var currentSet: RuleSet { parsed ?? RuleSet() }
 
     func clear() {
-        text = nil
+        sealedText = nil
+        memKey = nil
         version = ""
         loadedAt = nil
         counts = (0, 0, 0)
@@ -99,7 +114,15 @@ final class RuleService {
                sets: [String] = [], setCount: Int = 0,
                details: [[String: Any]] = []) -> RuleSet {
         let set = RuleSet.parse(text: str)
-        text = str
+        /* 明文只在这一刻出现：立刻封成密文 + 随机密钥（都只在内存） */
+        let key = SymmetricKey(size: .bits256)
+        if let combined = try? AES.GCM.seal(Data(str.utf8), using: key).combined {
+            sealedText = combined
+            memKey = key
+        } else {
+            sealedText = nil
+            memKey = nil
+        }
         version = v
         packVersion = v
         loadedAt = Date()
