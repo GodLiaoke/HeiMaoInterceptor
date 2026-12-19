@@ -1523,3 +1523,49 @@ CDN 校验算法（_guard/auto.js）：
 ### 需注意
 
 - **仍有 4 个有效 DNS 令牌**（`tokens.json` 29 条里 4 条未过期未吊销）。这些设备若还装着描述文件，DoH 已 404 → 解析会失败，用户需到 设置 → 通用 → VPN 与设备管理 手动删除描述文件。App 2.1.0 的 DNS 页面已删，内部提醒也去掉了，**建议后台发一条公告说明**
+
+---
+
+## 2026-12-19 晚 · 2.1.1（build 133）：修回「规则只在开局下发」+ 规则内存密文 + 记住卡密 / 退出登录
+
+### 修回 2.1.0 的规则下发回归（重要）
+
+- **选游戏不再拉规则**：`setGameProfile` 之前直接 `loadRules(force:true, requireTunnel:false)`，违反了「规则只在开启防护时下发」的硬约定。现在：
+  - 防护没在跑 → 只保存选择并提示「开启防护时按该游戏下发专属规则」，**不发任何规则请求**
+  - 防护正在跑 → 按既有约定：`tunnel.stop()` + `RuleService.clear()`，由 3 秒一次的 `protectionGuard` 按新 game 重新走「verify → loadRules → tunnel.start」
+  - 规则仍只出现在 `toggle()` 的开局链路（verify → loadRules → tunnel.start）；关防护 / 硬失效 / 隧道起失败 → 立即 `clear()`
+- **规则只以密文驻留内存**：`RuleService` 的明文 `text` 改为计算属性，内存里存 `sealedText`（AES-256-GCM 密文）+ `memKey`（每次载入随机 SymmetricKey），读时现解；`clear()` 两者一起清；`isLoaded` 改为只看密文是否存在。`adopt()` 里明文只在解析那一刻出现
+
+### 新增功能
+
+- **记住卡密**（`ConfigStore.rememberCode`，UserDefaults `hm.remember.code.v1`，默认开）
+  - 关掉后 `save(license:)` 写盘副本把 `code` 抹掉（authorized/sessionUntil/verdict 一并重置），内存里本次会话仍可用，重启 App 必须重新输入
+  - 设置 → 卡密授权页新增「记住卡密」开关（复用 HMInlineSwitch）
+- **退出登录**（`AppModel.logout()`）
+  - 停防护 → 清规则 → `ConfigStore.clearLicense()` → 回未授权态；设置页「退出登录」按钮（两段确认，4 秒无操作自动复位）
+  - pin 不变（DeviceIdentity 派生），同一张卡重新激活不占新设备名额
+
+### 服务端规则调整
+
+- **原 beta 规则下放覆盖 Max 5.0**（id=11）→ Max 5.0 现为 539 IP / 693 域名 / 2655 端口（36,452 B）
+- **beta 换成新规则**（`Downloads\规则.txt`）→ beta 现为 663 IP / 985 域名 / 2995 端口（49,939 B，4646 行）
+- 重建后 active 三个包：beta(49,939B / `20261219.1713.1s.Ba3c9d7`) / pro(16,335B) / max(36,452B / `20261219.1713.1s.M3b53a8`)
+
+### 构建（GitHub Actions run 50469554613，提交 `6d551d5`）
+
+- macos-26 success，采用；版本 2.1.1 / build 133 / MinimumOSVersion 14.0（双端）
+- 代码指纹 `e8fbdfa7f8c495cfaf7c9e5adfa68f2ac5d60706be0d67859a4ba3ce99307a7d`（签名包 = 未签名包）
+- `HeiMao_Pro_v2.1.1_build133_universal.ipa` 1,424,512 B sha256 `bf6dfd978a26cb10db83cc870cebefdbf463d49d9466197d634bc134d86ff282`
+- `HeiMao_Pro_v2.1.1_build133_unsigned.ipa`  1,401,002 B sha256 `3bf2e4cf9d3b23fd7d42e8e3c9421cad909c3bb1048c6c1ace908090c072f23f`
+- verify_ipa RESULT OK
+
+### 上线
+
+- `/dl/`：2.0.1 两个包移入 `archive_old/`，现留 2.1.0 + 2.1.1；`manifest.json` 切 2.1.1/133/新指纹
+- `app_versions` 新增 **id=23**：2.1.1 / 133 / force_update=1 / min_version=1.3.0 / url=首页
+- 实测 `current=2.1.0 → update=true、force=true、latest=2.1.1/133`；下载页显示 2.1.1 说明与两个包链接
+
+### 备份
+
+- `/root/bak-2.1.1-rel-<时间>/`（旧 manifest/index.php/app_versions）
+- `/www/backup/db/db_20261219_172034.sql.gz`
